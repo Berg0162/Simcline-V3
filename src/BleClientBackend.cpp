@@ -10,6 +10,8 @@
 #include "config/configDebug.h"
 #ifdef DEBUG
 //#define DEBUG_DISCOVER
+//#define DEBUG_NOTIFYCALLBACK
+//#define DEBUG_READCHARACTERISTIC
 #endif
 
 BleClientBackend* BleClientBackend::instance = nullptr;
@@ -214,14 +216,14 @@ bool BleClientBackend::establishConnection()
     setState(BleClientBackendState::Discovering);
 
     if (!discoverServices()) {
-        LOG("BleClientBackend: Service discovery failed");
+        LOG("BleClientBackend: Service discovery Failed");
         setState(BleClientBackendState::ReconnectingWait);
         scheduleReconnectRetry();
         return false;
     }
 
     if (!discoverCharacteristics()) {
-        LOG("BleClientBackend: Characteristic discovery failed");
+        LOG("BleClientBackend: Characteristic discovery Failed");
         setState(BleClientBackendState::ReconnectingWait);
         scheduleReconnectRetry();
         return false;
@@ -331,6 +333,11 @@ bool BleClientBackend::readCharacteristic(
     try
     {
         value = gc->remote->readValue();
+#ifdef DEBUG_READCHARACTERISTIC
+        NimBLEUUID tmp(gc->characteristic);
+        const std::string shortUUID = tmp.to16().toString();
+        LOG("BleClientBackend::readCharacteristic %s", shortUUID.c_str());
+#endif
         return true;
     }
     catch(...)
@@ -349,7 +356,7 @@ bool BleClientBackend::subscribeCharacteristic(
         findCharacteristic(service, characteristic);
 
     if(gc == nullptr) {
-        LOG("BleClientBackend: subscribeCharacteristic -> gc NOT Intantiated!");
+        LOG("BleClientBackend::subscribeCharacteristic -> gc NOT Intantiated!");
         return false;
     }
 
@@ -372,9 +379,9 @@ bool BleClientBackend::subscribeCharacteristic(
 
         NimBLEUUID tmp(gc->characteristic);
         const std::string shortUUID = tmp.to16().toString();
-        LOG("BleClientBackend: Subscribe to Characteristic %s", shortUUID.c_str());
+        LOG("BleClientBackend::subscribeCharacteristic %s", shortUUID.c_str());
     } else {
-        LOG("BleClientBackend: subscribeCharacteristic Failed to %s", gc->characteristic.toString().c_str());
+        LOG("BleClientBackend::subscribeCharacteristic %s Failed", gc->characteristic.toString().c_str());
     }
     return result;
 }
@@ -394,7 +401,7 @@ bool BleClientBackend::unsubscribeCharacteristic(
         gc->isSubscribed = false;
         NimBLEUUID tmp(gc->characteristic);
         const std::string shortUUID = tmp.to16().toString();
-        LOG("BleClientBackend: Unsubscribe to Characteristic %s", shortUUID.c_str());
+        LOG("BleClientBackend::unsubscribeCharacteristic %s", shortUUID.c_str());
     }
 
     return result;
@@ -420,34 +427,34 @@ bool BleClientBackend::writeCharacteristic(
 
     if( !(gc->properties & (NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR)) )
     {
-        LOG("BleClientBackend: writeCharacteristic: not writable");
+        LOG("BleClientBackend::writeCharacteristic: not writable");
         return false;
     }
 
     if(withResponse && !(gc->properties & NIMBLE_PROPERTY::WRITE)) {
-        LOG("BleClientBackend: writeCharacteristic: write-with-response not supported");
+        LOG("BleClientBackend::writeCharacteristic: write-with-response not supported");
         return false;
     }
 
     if(!withResponse && !(gc->properties & NIMBLE_PROPERTY::WRITE_NR)) {
-        LOG("BleClientBackend: writeCharacteristic: write-without-response not supported");
+        LOG("BleClientBackend::writeCharacteristic: write-without-response not supported");
         return false;
     }
-
-#ifdef DEBUG
-        NimBLEUUID tmp(gc->characteristic);
-        const std::string shortUUID = tmp.to16().toString();
-        LOG("BleClientBackend: Write to Characteristic %s", shortUUID.c_str());
-#endif
 
     try
     {
         bool success = gc->remote->writeValue(data, length, withResponse);
+#ifdef DEBUG
+        NimBLEUUID tmp(gc->characteristic);
+        const std::string shortUUID = tmp.to16().toString();
+        LOG("BleClientBackend::writeCharacteristic %s response=%d result=%d", \
+                                            shortUUID.c_str(), withResponse, success);
+#endif
         return success;
     }
     catch(...)
     {
-        LOG("BleClientBackend: writeCharacteristic: exception");
+        LOG("BleClientBackend::writeCharacteristic: exception");
         return false;
     }
 }
@@ -766,10 +773,9 @@ void BleClientBackend::notifyCallback(
     size_t length,
     bool isNotify)
 {
-    //LOG("notifyCallback is called!");
 
     if(instance == nullptr) {
-        LOG("BleClientBackend: notifyCallback -> instance NOT Intantiated!");
+        LOG("BleClientBackend::notifyCallback -> instance NOT Intantiated!");
         return;
     }
 
@@ -777,6 +783,11 @@ void BleClientBackend::notifyCallback(
     if(it == instance->remoteLookup.end())
         return;
     GattCharacteristic* gc = it->second;
+
+#ifdef DEBUG_NOTIFYCALLBACK
+    LOG("BleClientBackend::notifyCallback %s type=%s length=%u", gc->characteristic.toString().c_str(),\
+                                            isNotify ? "notify" : "indicate", static_cast<unsigned>(length));
+#endif
 
     if(instance->observer) {
         instance->observer->onNotification(

@@ -12,8 +12,12 @@
 #define DEBUG
 #include "config/configDebug.h"
 #ifdef DEBUG
+//#define DEBUG_CONNECTIONPARAMETERS
 #define DEBUG_GATT_CREATE
 #define DEBUG_SET_GAP_VALUES
+#define DEBUG_HANDLEREAD
+//#define DEBUG_HANDLESUBSCRIBE
+//#define DEBUG_ONNOTIFICATION
 #endif
 
 #define UUID16_SVC_GENERIC_ACCESS    NimBLEUUID((uint16_t)0x1800)
@@ -309,6 +313,12 @@ void BleGattMirror::update()
 {
   processPendingBackendOperations();
   processPendingPresentationState();
+
+  if(pendingLaptopAddressSave &&
+     static_cast<int32_t>(millis() - pendingLaptopAddressSaveAt) >= 0) {
+    pendingLaptopAddressSave = false;
+    UTILS::getInstance()->setMacAddressNVS("Laptop", pendingLaptopAddress);
+  }
 }
 
 void BleGattMirror::onBackendReady()
@@ -376,37 +386,62 @@ void BleGattMirror::onNotification(
 
   mirror->local->setValue(data, length);
 
+#ifdef DEBUG_ONNOTIFICATION
+  LOG("BleGattMirror::onNotification %s centralSub=%d notify=%d indicate=%d", \
+        characteristic.toString().c_str(), mirror->centralSubscribed, \
+        mirror->centralWantsNotify, mirror->centralWantsIndicate);
+#endif
+
   if(!mirror->centralSubscribed) {
+#ifdef DEBUG_ONNOTIFICATION
+    LOG("BleGattMirror::onNotification Response not forwarded -> Central is not subscribed");
+#endif
     return;
   }
 
+#ifdef DEBUG_ONNOTIFICATION
+  bool success = false;
+  const char* type = "none";
+  if(mirror->centralWantsNotify && (mirror->properties & NIMBLE_PROPERTY::NOTIFY)) {
+      type = "notify";
+      success = mirror->local->notify();
+  } else if(mirror->centralWantsIndicate && (mirror->properties & NIMBLE_PROPERTY::INDICATE)) {
+      type = "indicate";
+      success = mirror->local->indicate();
+      }
+  LOG("BleGattMirror::onNotification forward %s as %s result=%d", characteristic.toString().c_str(), \
+      type, success);
+#else
   if(mirror->centralWantsNotify && (mirror->properties & NIMBLE_PROPERTY::NOTIFY)) {
     mirror->local->notify();
   } else if(mirror->centralWantsIndicate && (mirror->properties & NIMBLE_PROPERTY::INDICATE)) {
     mirror->local->indicate();
   }
+#endif
 }
 
 void BleGattMirror::serverConnectionCallbacksOnConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo)
 {
-    centralConnected = true;
-    setState(BleGattMirrorState::CentralConnected);
     if(pAdvertising) {
       pAdvertising->stop();
     }
+
     const uint16_t server_ConnectionHandle = connInfo.getConnHandle();
     OPS* operations = OPS::getInstance();
     UTILS* utils = UTILS::getInstance();
+
+    // Obtain address
     NimBLEAddress remoteAddress = connInfo.getIdAddress();
 
-#ifdef DEBUG
+    LOG("BleGattMirror: Server connects to Central (Laptop/Phone) MAC Address: [%s] Conn Handle: [%d]",
+            utils->toString(remoteAddress).c_str(), server_ConnectionHandle);
+
+#ifdef DEBUG_CONNECTIONPARAMETERS
     // Get some connection parameters
     const uint16_t server_MTU = connInfo.getMTU();
     const uint16_t server_ConnInterval = connInfo.getConnInterval();
     const uint16_t server_ConnTimeout = connInfo.getConnTimeout();
     const uint16_t server_ConnLatency = connInfo.getConnLatency();
-    LOG("BleGattMirror: Server connects to Central (Laptop/Phone) MAC Address: [%s] Conn Handle: [%d]",
-            utils->toString(remoteAddress).c_str(), server_ConnectionHandle);
     LOG("BleGattMirror: Present Connection Parameters: Interval: [%d] Latency: [%d] Timeout: [%d]  (MTU: %d)",\
                             server_ConnInterval, server_ConnLatency, server_ConnTimeout, server_MTU);
 #endif
@@ -415,7 +450,12 @@ void BleGattMirror::serverConnectionCallbacksOnConnect(NimBLEServer* pServer, Ni
       if(operations->enableUnknownDev) {
         operations->Laptop.PeerAddress = remoteAddress;
         LOG("BleGattMirror: Unknown Mac Address registered for Central (Laptop)");
-        utils->setMacAddressNVS("Laptop", remoteAddress);
+        // Keep flash/NVS work out of the NimBLE host callback. Persist the
+        // accepted address later from update(), after initial BLE setup has
+        // had time to complete.
+        pendingLaptopAddress = remoteAddress;
+        pendingLaptopAddressSave = true;
+        pendingLaptopAddressSaveAt = millis() + 3000;
       } else {
         LOG("BleGattMirror: >>> ERROR Forced Server Disconnect: Unknown Laptop Mac Address!");
         pServer->advertiseOnDisconnect(false);
@@ -426,6 +466,8 @@ void BleGattMirror::serverConnectionCallbacksOnConnect(NimBLEServer* pServer, Ni
       }
     }
 
+    centralConnected = true;
+    setState(BleGattMirrorState::CentralConnected);
     LOG("BleGattMirror: Central (Zwift) has to Subscribe to Characteristics and start..");
 }
 
@@ -517,16 +559,11 @@ bool BleGattMirror::buildGattMirror()
       localChar->setCallbacks(callbacks);
 
       mirrorLookup[makeKey(source.service, source.characteristic)] = mirror;
-    }
-
-    // localService->start(); Has been deprecated and will be removed in future versions of NimBLE
-    // NimBLEServer::start() registers all services in one pass before advertising.
+    } // for loop
   }
 
   gattMirrorBuilt = !mirroredCharacteristics.empty();
-#ifdef DEBUG_GATT_CREATE
   LOG("BleGattMirror: Mirrored %u characteristics", static_cast<unsigned>(mirroredCharacteristics.size()));
-#endif
   return gattMirrorBuilt;
 }
 
@@ -678,7 +715,7 @@ void BleGattMirror::restoreClientSubscriptions()
 
     mirror.backendSubscribed = false;
     mirror.pendingSubscriptionUpdate = true;
-    LOG("BleGattMirror: restore backend subscription for %s",
+    LOG("BleGattMirror: Restore backend subscription for %s",
          mirror.characteristic.toString().c_str());
   }
 }
@@ -738,8 +775,9 @@ void BleGattMirror::handleRead(MirroredCharacteristic* mirror)
   if(backend == nullptr || mirror == nullptr || mirror->local == nullptr) {
     return;
   }
-
-  LOG("BleGattMirror: handle read of %s", mirror->characteristic.toString().c_str());
+#ifdef DEBUG_HANDLEREAD
+  LOG("BleGattMirror::handleRead %s", mirror->characteristic.toString().c_str());
+#endif
   // Do not perform a remote BLE read here. NimBLE is waiting for this local
   // callback to return so it can send the ATT read response.
 }
@@ -778,11 +816,11 @@ void BleGattMirror::handleSubscribe(MirroredCharacteristic* mirror, uint16_t sub
   const bool wantsNotifications = (subValue & 0x0001) != 0;
   const bool wantsIndications = (subValue & 0x0002) != 0;
   const bool subscribed = wantsNotifications || wantsIndications;
-#ifdef DEBUG
+#ifdef DEBUG_HANDLESUBSCRIBE
   if(subscribed)
-    LOG("BleGattMirror: handle Subscribe of %s", mirror->characteristic.toString().c_str());
+    LOG("BleGattMirror::handleSubscribe of %s", mirror->characteristic.toString().c_str());
   else
-    LOG("BleGattMirror: handle Unsubscribe of %s", mirror->characteristic.toString().c_str());
+    LOG("BleGattMirror::handleUnsubscribe of %s", mirror->characteristic.toString().c_str());
 #endif
   mirror->centralSubscribed = subscribed;
   mirror->centralWantsNotify = wantsNotifications;

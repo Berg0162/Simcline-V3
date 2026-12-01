@@ -132,6 +132,9 @@ private:
   bool backendHasBeenReady = false;
   bool forcedCentralDisconnect = false;
   bool centralConnected = false;
+  NimBLEAddress pendingLaptopAddress;
+  bool pendingLaptopAddressSave = false;
+  unsigned long pendingLaptopAddressSaveAt = 0;
   bool hasPendingPresentationState = false;
   BleGattMirrorState pendingPresentationFrom = BleGattMirrorState::Idle;
   BleGattMirrorState pendingPresentationTo = BleGattMirrorState::Idle;
