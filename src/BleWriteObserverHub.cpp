@@ -122,7 +122,7 @@ void BleWriteObserverHub::observeWrite(
     }
 
 #ifdef DEBUG
-LOG("BleWriteObserverHub::observeWrite [%u] %s", static_cast<unsigned>(length), service.toString().c_str());
+LOG("BleWriteObserverHub::observeWrite [%u] %s", static_cast<unsigned>(length), characteristic.toString().c_str());
 
 Serial.print(" data:");
 for(size_t i = 0; i < length; ++i) {
