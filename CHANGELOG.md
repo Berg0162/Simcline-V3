@@ -1,6 +1,14 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [3.0.5] - 2026-12-01
+### Fixed
+- Rare occurrence of hanging during first time Zwift connection, due to race conditions
+### Changed
+- Modified BleGattMirror::serverConnectionCallbacksOnConnect() to minimize race conditions
+### Added
+- More optional logging during DEBUG
+
 ## [3.0.4] - 2026-11-21
 ### Fixed
 - Missing SIM32 reference in Zwift pairing windows has been addressed in BleGattMirror, it should now show like `<Your Trainer> SIM32`
